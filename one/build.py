@@ -6,7 +6,7 @@ from pathlib import Path
 HERE = Path(__file__).resolve().parent; ROOT = HERE.parent; sys.path.insert(0, str(HERE)); import axml
 from axml import BOOL, HEX, INT, REF, STRING, Element
 TEST = 'test' in sys.argv; OLD, NEW = 'com.winhub.hernandez', 'com.phantom.parade'
-VERSION, NAME = 7, '1'
+VERSION, NAME = 18, '1.1'
 SDK = Path(os.environ['LOCALAPPDATA']) / 'Android/Sdk'; BT, LIB = SDK / 'build-tools/36.0.0', SDK / 'platforms/android-37.0/android.jar'
 J = Path('C:/Program Files/Android/openjdk/jdk-21.0.8/bin'); XZ = 'C:/Program Files/Android/Android Studio/lib/intellij.libraries.xz.jar'
 HUB, OUT = ROOT / 'work/winhub/winhub-2.0-standard.apk', HERE / 'out'

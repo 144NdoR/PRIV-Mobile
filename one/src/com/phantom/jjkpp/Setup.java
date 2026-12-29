@@ -1,6 +1,7 @@
 package com.phantom.jjkpp;
 
 import android.app.Activity;
+import android.content.ClipData;
 import android.content.Intent;
 import android.content.SharedPreferences;
 import android.graphics.BitmapFactory;
@@ -11,6 +12,7 @@ import android.graphics.drawable.Drawable;
 import android.graphics.drawable.GradientDrawable;
 import android.graphics.drawable.LayerDrawable;
 import android.net.ConnectivityManager;
+import android.net.Uri;
 import android.os.Bundle;
 import android.os.Handler;
 import android.os.SystemClock;
@@ -28,30 +30,36 @@ import android.widget.EditText;
 import android.widget.ImageView;
 import android.widget.LinearLayout;
 import android.widget.ProgressBar;
+import android.widget.ScrollView;
 import android.widget.TextView;
+import androidx.core.content.FileProvider;
 import com.winhub.hernandez.container.Container;
 import com.winhub.hernandez.container.ContainerManager;
 import java.io.File;
 import java.io.IOException;
+import java.util.List;
 import java.util.Locale;
 
 /** What opens with the app: the download the first time, the game every time after. */
 public final class Setup extends Activity {
     private static final int BACK = 0xFF120B1C, TEXT = 0xFFF3ECFF, DIM = 0xFFB3A5C9, ACCENT = 0xFF9D4DFF;
+    private static final String FIRST = "The first start takes a few minutes and the screen can stay black for a while. When the terms of use appear, tap \"Agree to all and Start\".";
     private final Handler ticks = new Handler();
-    private TextView title, detail;
+    private TextView title, detail, other, report;
     private ProgressBar bar;
     private Button button;
     private EditText name;
     private long total, lastDone, lastTime;
     private double speed;
+    private volatile Gpu gpu;                               // read beside the screen: it takes a moment
+    private boolean busy;
 
     @Override
     protected void onCreate(Bundle state) {
         requestWindowFeature(Window.FEATURE_NO_TITLE);
         super.onCreate(state);
         SharedPreferences prefs = Work.prefs(this);
-        boolean back = prefs.getBoolean("playing", false);  // WinHub opens the app again when the game was closed
+        boolean back = Work.ready(this) && prefs.getBoolean("playing", false);          // WinHub opens the app again when the game was closed; an update goes on by itself
         prefs.edit().putBoolean("playing", false).commit();
         if (Work.ready(this) && !Work.running && !back && play()) return;
         getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
@@ -62,6 +70,10 @@ public final class Setup extends Activity {
         } catch (IOException e) {
             throw new IllegalStateException(e);
         }
+        new Thread(() -> {
+            gpu = Gpu.of(this);
+            runOnUiThread(this::show);
+        }).start();
         // A new version of the app, or something is gone: what is there stays, so this takes a moment only
         if (prefs.contains("ready") && !Work.running && !back) begin();
         else show();
@@ -166,7 +178,62 @@ public final class Setup extends Activity {
         button.setStateListAnimator(null);
         button.setOnClickListener(v -> tap());
         add(all, button, -2, dp(52), 26);
-        return all;
+        other = link(v -> other());
+        add(all, other, -2, dp(44), 14);
+        report = link(v -> report());
+        report.setText("Something wrong? Send a report");
+        add(all, report, -2, dp(44), 0);
+        ScrollView scroll = new ScrollView(this);
+        scroll.setBackgroundColor(BACK);
+        scroll.setFillViewport(true);
+        scroll.addView(all);
+        return scroll;
+    }
+
+    private TextView link(View.OnClickListener tap) {
+        TextView t = text(14, ACCENT, false);
+        t.setPadding(dp(12), 0, dp(12), 0);
+        t.setOnClickListener(tap);
+        return t;
+    }
+
+    /** The next way to draw the game, for a black or wrong picture. Only the shortcut is written anew. */
+    private void other() {
+        if (busy || gpu == null) return;
+        try {
+            Container c = new ContainerManager(this).getContainers().get(0);
+            List<String> ways = gpu.ways();
+            Work.prefs(this).edit().putString("graphics", ways.get((ways.indexOf(Work.way(this, c)) + 1) % ways.size())).commit();
+            Work.shortcut(this, c);
+            show();
+            detail.setText("The next start uses other graphics. Tap Play to try it.");
+        } catch (IOException | RuntimeException e) {
+            Log.e(Work.TAG, "other", e);
+        }
+    }
+
+    /** The player chooses where it goes. */
+    private void report() {
+        if (busy) return;
+        busy = true;
+        report.setText("Collecting…");
+        new Thread(() -> {
+            Uri file = null;
+            try {
+                file = FileProvider.getUriForFile(this, getPackageName() + ".tileprovider", Work.report(this));
+            } catch (Throwable e) {
+                Log.e(Work.TAG, "report", e);
+            }
+            final Uri made = file;
+            runOnUiThread(() -> {
+                busy = false;
+                report.setText(made == null ? "The report could not be made" : "Something wrong? Send a report");
+                if (made == null || isFinishing()) return;
+                Intent send = new Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_STREAM, made).addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
+                send.setClipData(ClipData.newRawUri("", made));
+                startActivity(Intent.createChooser(send, "Report: phone model, logs, your name in the game"));
+            });
+        }).start();
     }
 
     private void begin() {
@@ -211,21 +278,33 @@ public final class Setup extends Activity {
 
     private void show() {
         ticks.removeCallbacksAndMessages(null);
-        if (isFinishing()) return;
+        if (isFinishing() || title == null) return;
         long done = Work.done();
         boolean ready = Work.ready(this), started = Work.prefs(this).getBoolean("started", false);
         bar.setVisibility(ready || !Work.running && !started ? View.GONE : View.VISIBLE);
         bar.setProgress((int) (done * 1000 / total));
         name.setVisibility(ready || Work.prefs(this).contains("ready") ? View.GONE : View.VISIBLE);
+        report.setVisibility(Work.running ? View.GONE : View.VISIBLE);
+        other.setVisibility(ready && !Work.running && gpu != null ? View.VISIBLE : View.GONE);
+        button.setVisibility(View.VISIBLE);
         if (Work.running) {
             boolean checking = Work.checking(), loading = !checking && (Work.step.startsWith("Down") || Work.step.startsWith("Load"));
             title.setText(checking ? "Checking the files" : Work.step);
             detail.setText(loading ? size(done) + " of " + size(total) + left(total - done) : checking ? "This takes a few seconds" : "This takes a minute or two");
+            if (loading) detail.append("\n\n" + FIRST);
             button.setText("Pause");
             ticks.postDelayed(this::show, 500);
         } else if (ready) {
-            title.setText("Ready");
-            detail.setText("Everything is on your phone");
+            String why = null;
+            try {
+                Container c = new ContainerManager(this).getContainers().get(0);
+                why = Work.why(c);
+                if (gpu != null) other.setText("Black or wrong picture? Try other graphics (" + (gpu.ways().indexOf(Work.way(this, c)) + 1) + " of " + gpu.ways().size() + ")");
+            } catch (RuntimeException e) {
+                Log.e(Work.TAG, "why", e);
+            }
+            title.setText(why == null ? "Ready" : "The game could not start");
+            detail.setText(why == null ? FIRST : why);
             button.setText("Play");
             if (Work.failed == null && started && !name.hasFocus()) {               // just finished while he was watching
                 Work.prefs(this).edit().remove("started").commit();
@@ -243,9 +322,15 @@ public final class Setup extends Activity {
             title.setText("Paused");
             detail.setText("It goes on where it stopped.");
             button.setText("Continue");
+        } else if (gpu != null && gpu.cannot(this)) {
+            title.setText("This phone can't run the game");
+            detail.setText("Its graphics chip is too old: " + gpu.name + ", Vulkan " + gpu.version);
+            button.setVisibility(View.GONE);
+            name.setVisibility(View.GONE);
         } else {
             title.setText("One download, then you can play");
-            detail.setText(size(total) + ", only what the game needs" + (getSystemService(ConnectivityManager.class).isActiveNetworkMetered() ? "\nYou are on mobile data: better use Wi-Fi" : ""));
+            detail.setText(size(total) + " to download. It takes " + Work.SPACE / 1_000_000_000 + " GB on your phone."
+                + (gpu != null && !gpu.turnip() ? "\nIt is only tested on Snapdragon phones. On yours (" + gpu.name + ") it may not work." : "") + (getSystemService(ConnectivityManager.class).isActiveNetworkMetered() ? "\nYou are on mobile data: better use Wi-Fi" : ""));
             button.setText("Download");
         }
     }

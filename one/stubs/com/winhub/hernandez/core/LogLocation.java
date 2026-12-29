@@ -1,0 +1,1 @@
+package com.winhub.hernandez.core; import android.content.Context; public final class LogLocation { public static java.io.File resolveGameLogDir(Context c, String name) { return null; } public static java.io.File resolveAppLogDir(Context c) { return null; } }

@@ -1,0 +1,1 @@
+package com.winhub.hernandez.xserver.extensions; public class DRI3Extension implements Extension { public void handleRequest(com.winhub.hernandez.xserver.XClient c, com.winhub.hernandez.xconnector.XInputStream in, com.winhub.hernandez.xconnector.XOutputStream out) throws java.io.IOException, com.winhub.hernandez.xserver.errors.XRequestError { } }

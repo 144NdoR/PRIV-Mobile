@@ -26,7 +26,9 @@ import com.winhub.hernandez.contents.ContentsManager;
 import com.winhub.hernandez.core.AutoDefaults;
 import com.winhub.hernandez.core.Callback;
 import com.winhub.hernandez.core.DriverUpdateChecker;
+import com.winhub.hernandez.core.ExitReasonReporter;
 import com.winhub.hernandez.core.FileUtils;
+import com.winhub.hernandez.core.LogLocation;
 import com.winhub.hernandez.core.TarCompressorUtils;
 import com.winhub.hernandez.ui.screens.ContainerDetailViewModel;
 import com.winhub.hernandez.xenvironment.ImageFs;
@@ -35,6 +37,7 @@ import java.io.File;
 import java.io.FileOutputStream;
 import java.io.IOException;
 import java.io.InputStream;
+import java.io.RandomAccessFile;
 import java.net.HttpURLConnection;
 import java.net.URL;
 import java.nio.charset.StandardCharsets;
@@ -49,14 +52,17 @@ import org.json.JSONObject;
 public final class Work extends Service {
     static final String TAG = "JJKPP";
     static final long PARTS = 141_000_000;                  // about: what WinHub loads for itself at its first start
+    static final long SPACE = 11_000_000_000L;              // what all of it takes on the phone besides the app: 10.1 GB measured with V1's list (S22+), 0.8 GB more since
     // The same parts WinHub 2.0 installs (SplashViewModel.FIRST_RUN_CONTENTS)
     private static final String BANNER = "https://github.com/The412Banner/";
     private static final String[] COMPONENTS = {
         BANNER + "winlator-contents/releases/download/bionic-layers-20261030-v16/GE-proton-11.0-9-arm64ec.wcp",
-        BANNER + "Nightlies/releases/download/Dxvk-gplasync/dxvk-gplasync-2.4.1-1.wcp",
+        BANNER + "Nightlies/releases/download/Dxvk-gplasync-arm64ec/dxvk-gplasync-arm64ec-2.4.1-1.wcp",       // the same DXVK built for phone chips: the usual one is PC code, which FEX has to translate too
         BANNER + "Nightlies/releases/download/FexCore/FEXCore-2611.1-PPA-unix.wcp",
         BANNER + "Nightlies/releases/download/VKD3D-PROTON-ARM/vkd3d-proton-arm64ec-3.0.1.wcp"};
     static final String GAME = "JJKPP";                     // its folder on drive C
+    /** DXVK for phone chips (ARM64EC). WinHub never picks such a build by itself (AutoDefaults), so the name stands in every shortcut and container. */
+    static final String DXVK = "2.4.1-1-gplasync-arm64ec-0";
 
     // What the screen shows
     static volatile boolean running;                        // set by the screen already as it asks for the work
@@ -132,6 +138,8 @@ public final class Work extends Service {
     }
 
     private void all() throws Exception {
+        long free = getFilesDir().getUsableSpace();         // before the system files: running out while they are unpacked gives no such message
+        if (!ImageFs.find(this).isValid() && free < SPACE) throw new Fetch.Stop("Not enough free space", SPACE - free);
         step = "Unpacking the system files";
         system();
         step = "Loading what runs the game";
@@ -158,7 +166,7 @@ public final class Work extends Service {
             }
         }
         step = "Finishing";
-        shortcut(container);
+        shortcut(this, container);
     }
 
     /** WinHub's ImageFsInstaller.installFromAssetsWithCallback, which only its own screen can call. */
@@ -182,7 +190,8 @@ public final class Work extends Service {
     private void components() throws Exception {
         SharedPreferences had = prefs(this);
         List<String> urls = new ArrayList<>(java.util.Arrays.asList(COMPONENTS));
-        String driver = DriverUpdateChecker.INSTANCE.firstRunUrl(this);
+        // Only for chips it can drive, and only when none is there: the container keeps the one it was made with
+        String driver = Gpu.of(this).turnip() && AutoDefaults.INSTANCE.graphicsDriverId(this) == null ? DriverUpdateChecker.INSTANCE.firstRunUrl(this) : null;
         if (driver != null) urls.add(driver);
         for (String url : urls) {
             if (had.getBoolean(url, false)) continue;
@@ -190,14 +199,56 @@ public final class Work extends Service {
             load(url, file);
             if (url.equals(driver)) {
                 String name = new AdrenotoolsManager(this).installDriver(Uri.fromFile(file));
-                if (name == null || name.isEmpty()) throw new IOException("The graphics driver could not be installed");
+                if ((name == null || name.isEmpty()) && AutoDefaults.INSTANCE.graphicsDriverId(this) == null) throw new IOException("The graphics driver could not be installed");
             } else {
                 install(file);
+                if (url.contains("dxvk")) quiet(new File(getFilesDir(), "contents/DXVK/" + DXVK + "/system32"));
             }
             file.delete();
             had.edit().putBoolean(url, true).commit();
         }
+        File[] wines = new File(getFilesDir(), "contents/Proton").listFiles();
+        if (wines != null) for (File wine : wines) once(new File(wine, "lib/wine/aarch64-unix/crypt32.so"));
         parts = PARTS;
+    }
+
+    /**
+     * DXVK's frame limiter spends the last 4 ms and more of every wait counting down on the processor, because Windows sleeps so roughly; it does so when it
+     * finds NtQueryTimerResolution. Wine sleeps exactly, so that name is made one it cannot find: 28 % of a core less on the S22+ (util_sleep.cpp).
+     */
+    static void quiet(File folder) throws IOException {
+        for (String dll : new String[] {"d3d11.dll", "dxgi.dll"}) change(new File(folder, dll), "\0NtQueryTimerResolution\0".getBytes(StandardCharsets.US_ASCII), 1, 'X');
+    }
+
+    /**
+     * Wine reads the phone's 150 root certificates while the game starts and closes each file twice (crypt32, unixlib.c: fclose, then close of the same number).
+     * A file another thread opened in between is gone then: Android 11 and newer end the game for it ("fdsan: attempted to close file descriptor"), or it waits
+     * forever. Two of some thirty starts on an S22+. The jump to the second close now goes to the instruction behind it.
+     */
+    static void once(File crypt32) throws IOException {
+        change(crypt32, new byte[] {(byte) 0x84, 0, 0, (byte) 0x94, 0x58, (byte) 0xFE, (byte) 0xFF, 0x17}, 4, 0x5A);
+    }
+
+    /** One byte of a file, found by what stands around it. Not there, or more than once: done already, or another build, which stays as it is. */
+    private static void change(File f, byte[] was, int which, int now) throws IOException {
+        if (!f.isFile()) return;
+        byte[] b = java.nio.file.Files.readAllBytes(f.toPath());
+        int at = -1, found = 0;
+        for (int i = 0; i <= b.length - was.length; i++) {
+            int k = 0;
+            while (k < was.length && b[i + k] == was[k]) k++;
+            if (k == was.length) {
+                at = i;
+                found++;
+            }
+        }
+        if (found != 1) return;
+        b[at + which] = (byte) now;
+        File to = new File(f.getPath() + ".new");
+        try (FileOutputStream out = new FileOutputStream(to)) {
+            out.write(b);
+        }
+        java.nio.file.Files.move(to.toPath(), f.toPath(), java.nio.file.StandardCopyOption.REPLACE_EXISTING);
     }
 
     private void load(String url, File to) throws IOException {
@@ -284,7 +335,7 @@ public final class Work extends Service {
         if (data == null) throw new IOException("WinHub gave no settings");
         int[] size = size(this);
         data.put("screenSize", size[0] + "x" + size[1]);
-        data.put("dxwrapperConfig", data.optString("dxwrapperConfig").replaceAll("framerate=\\d+", "framerate=30"));     // more only heats the phone
+        data.put("dxwrapperConfig", Gpu.set(data.optString("dxwrapperConfig"), ",", "version", DXVK));
         final Container[] made = new Container[1];
         final CountDownLatch wait = new CountDownLatch(1);
         new Handler(Looper.getMainLooper()).post(() -> manager.createContainerAsync(data, contents, new Callback<Container>() {
@@ -303,6 +354,7 @@ public final class Work extends Service {
     private void server(File game) throws IOException {
         File[] old = new File(game, "phantom/app").listFiles();      // code of an older version must not stay beside the new one
         if (old != null) for (File f : old) if (!f.getName().equals("private-server")) FileUtils.delete(f);
+        new File(game, "phantom/app/private-server/checked.json").delete();         // the game looks through its files again (octo.py)
         byte[] b = new byte[1 << 16];
         try (ZipInputStream zip = new ZipInputStream(new java.io.BufferedInputStream(getAssets().open("jjkpp/phantom.zip"), 1 << 16))) {
             for (ZipEntry e; (e = zip.getNextEntry()) != null; ) {
@@ -329,14 +381,90 @@ public final class Work extends Service {
         }
     }
 
-    private void shortcut(Container c) throws IOException {
-        int[] size = size(this);
+    static File game(Container c) { return new File(c.getRootDir(), ".wine/drive_c/" + GAME); }
+
+    /** The way this phone draws the game: chosen once by its chip, then only changed by the player. A game that ran before keeps what it ran with. */
+    static String way(Context app, Container c) {
+        String way = prefs(app).getString("graphics", "");
+        if (way.isEmpty()) {
+            boolean ran = tail(new File(game(c), "phantom/app/private-server/server.log"), 4_000_000).contains("/api/gateway");      // its first call, after its graphics came up
+            way = ran ? Gpu.OWN : Gpu.of(app).ways().get(0);
+            prefs(app).edit().putString("graphics", way).commit();
+        }
+        return way;
+    }
+
+    static void shortcut(Context app, Container c) throws IOException {
+        int[] size = size(app);
         String s = "\\\\\\\\";                                // WinHub unescapes the line twice
         desktop(c).getParentFile().mkdirs();
         try (FileOutputStream out = new FileOutputStream(desktop(c))) {
             out.write(("[Desktop Entry]\nName=" + GAME + "\nExec=wine C:" + s + GAME + s + "jujutsuphanpara.exe\nIcon=" + GAME + "\nType=Application\nStartupWMClass=explorer\n\n[Extra Data]\n"
                 + "storeSource=custom\ndisplayBackend=x11\nstartPrograms=0>C:\\" + GAME + "\\phantom.exe\n"
-                + "execArgs=-popupwindow -screen-width " + (size[0] - 2) + " -screen-height " + size[1] + "\n").getBytes(StandardCharsets.UTF_8));
+                + "execArgs=-popupwindow -screen-width " + (size[0] - 2) + " -screen-height " + size[1] + "\n"
+                // sound without the low-latency stream, which wakes two threads for every few milliseconds of it; the screen at 60 Hz, not at its highest
+                + "envVars=BANNER_AUDIO_PULSE_PRESET=custom BANNER_AUDIO_PULSE_PERF=0\nmatchRefreshRate=0\nmanualRefreshRate=60\n"
+                + Gpu.of(app).extras(way(app, c), c.getDXWrapperConfig(), c.getGraphicsDriverConfig())).getBytes(StandardCharsets.UTF_8));
         }
+    }
+
+    // ---- when something is wrong -------------------------------------------------------------
+    /** The end of a text file, "" when it is not there. */
+    static String tail(File f, int most) {
+        try (RandomAccessFile in = new RandomAccessFile(f, "r")) {
+            long from = Math.max(0, in.length() - most);
+            byte[] b = new byte[(int) (in.length() - from)];
+            in.seek(from);
+            in.readFully(b);
+            return new String(b, StandardCharsets.UTF_8);
+        } catch (IOException e) {
+            return "";
+        }
+    }
+
+    /** Why the last game did not start, in our launcher's or server's own words, or null. */
+    static String why(Container c) {
+        File phantom = new File(game(c), "phantom");
+        String log = tail(new File(phantom, "start.log"), 20_000);
+        int at = log.indexOf("FAILED: ");
+        if (at < 0) return null;
+        String errors = tail(new File(phantom, "server-errors.log"), 20_000).trim();
+        return log.contains("the server ended") && !errors.isEmpty() ? errors.substring(errors.lastIndexOf('\n') + 1).replaceFirst("^\\w+: ", "") : log.substring(at + 8).trim();
+    }
+
+    /** One text file with what is needed to find a fault: the phone, its graphics, how the app last ended, the logs. Only the player sends it. */
+    static File report(Context app) throws IOException {
+        StringBuilder s = new StringBuilder();
+        Gpu gpu = Gpu.of(app);
+        android.app.ActivityManager.MemoryInfo memory = new android.app.ActivityManager.MemoryInfo();
+        app.getSystemService(android.app.ActivityManager.class).getMemoryInfo(memory);
+        s.append("JJKPP Mobile ").append(version(app)).append("\nphone: ").append(Build.MANUFACTURER).append(' ').append(Build.MODEL).append(", ").append(Build.HARDWARE)
+            .append(Build.VERSION.SDK_INT >= 31 ? " " + Build.SOC_MODEL : "").append(", Android ").append(Build.VERSION.RELEASE).append("\ngraphics: ").append(gpu.name).append(", Vulkan ")
+            .append(gpu.version).append(", setting ").append(prefs(app).getString("graphics", "-")).append("\nmemory: ").append(memory.availMem >> 20).append(" of ").append(memory.totalMem >> 20)
+            .append(" MB free, space: ").append(app.getFilesDir().getUsableSpace() >> 20).append(" MB free\nextensions: ").append(gpu.can).append("\nset up: ").append(ready(app))
+            .append(", last step: ").append(step).append(", ").append(failed).append("\n\n== how the app ended before\n").append(ExitReasonReporter.capture(app)).append('\n');
+        List<File> logs = new ArrayList<>();
+        try {
+            Container c = new ContainerManager(app).getContainers().get(0);
+            File phantom = new File(game(c), "phantom"), player = new File(c.getRootDir(), ".wine/drive_c/users/xuser/AppData/LocalLow/biliHK/jujutsuphanpara");
+            for (String n : new String[] {"start.log", "server-errors.log", "app/private-server/server.log"}) logs.add(new File(phantom, n));
+            for (String n : new String[] {"Player.log", "Player-prev.log"}) logs.add(new File(player, n));
+            s.append("== shortcut\n").append(tail(desktop(c), 4000)).append('\n');
+        } catch (RuntimeException e) {
+            s.append("no container: ").append(e).append('\n');
+        }
+        for (File folder : new File[] {LogLocation.resolveGameLogDir(app, GAME), LogLocation.resolveAppLogDir(app)}) {
+            File[] all = folder == null ? null : folder.listFiles((d, n) -> n.endsWith(".log") || n.startsWith("crash_"));
+            if (all == null) continue;
+            java.util.Arrays.sort(all, (a, b) -> Long.compare(b.lastModified(), a.lastModified()));
+            for (File f : java.util.Arrays.copyOf(all, Math.min(8, all.length))) if (f.isFile() && !logs.contains(f)) logs.add(f);
+        }
+        for (File f : logs) if (f.isFile()) s.append("\n== ").append(f.getName()).append(" (").append(f.length()).append(")\n").append(tail(f, 250_000)).append('\n');
+        File to = new File(app.getCacheDir(), "logs/share/JJKPP-report.txt");       // a folder WinHub's own file provider may hand out
+        to.getParentFile().mkdirs();
+        try (FileOutputStream out = new FileOutputStream(to)) {
+            out.write(s.toString().getBytes(StandardCharsets.UTF_8));
+        }
+        return to;
     }
 }

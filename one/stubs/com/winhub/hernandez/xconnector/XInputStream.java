@@ -1,0 +1,1 @@
+package com.winhub.hernandez.xconnector; public class XInputStream { public int getActivePosition() { return 0; } public void setActivePosition(int p) { } public int readInt() { return 0; } public short readShort() { return 0; } public byte readByte() { return 0; } public void skip(int n) { } public int getAncillaryFd() { return 0; } }

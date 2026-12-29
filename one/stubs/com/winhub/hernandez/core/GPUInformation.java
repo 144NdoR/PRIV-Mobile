@@ -1,0 +1,1 @@
+package com.winhub.hernandez.core; import android.content.Context; public abstract class GPUInformation { public static native String getRenderer(String driver, Context c); public static native String getVulkanVersion(String driver, Context c); public static native String[] enumerateExtensions(String driver, Context c); }

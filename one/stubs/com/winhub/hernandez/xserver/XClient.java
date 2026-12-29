@@ -1,0 +1,1 @@
+package com.winhub.hernandez.xserver; public class XClient { public final XServer xServer = null; public byte getRequestData() { return 0; } public void skipRequest() { } public void registerAsOwnerOfResource(XResource r) { } }
