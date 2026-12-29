@@ -1,0 +1,1 @@
+package com.winhub.hernandez.ui.screens; public final class ContainerDetailViewModel { public static final Companion Companion = null; public static final class Companion { public final org.json.JSONObject buildFreshCreateData(android.content.Context c, String n, String w, boolean a) { return null; } } }

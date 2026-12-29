@@ -1,0 +1,1 @@
+package com.winhub.hernandez.contents; public class AdrenotoolsManager { public AdrenotoolsManager(android.content.Context c) {} public String installDriver(android.net.Uri u) { return null; } public boolean extractDriverFromResources(String s) { return false; } }

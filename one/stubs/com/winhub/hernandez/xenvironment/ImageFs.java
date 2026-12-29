@@ -1,0 +1,1 @@
+package com.winhub.hernandez.xenvironment; public class ImageFs { public static ImageFs find(android.content.Context c) { return null; } public boolean isValid() { return false; } public int getVersion() { return 0; } public java.io.File getRootDir() { return null; } public java.io.File getLibDir() { return null; } public void createImgVersionFile(int v) {} }

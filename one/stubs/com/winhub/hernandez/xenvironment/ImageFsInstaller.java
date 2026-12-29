@@ -1,0 +1,1 @@
+package com.winhub.hernandez.xenvironment; public abstract class ImageFsInstaller { public static final byte LATEST_VERSION = 22; public static void stageBundledComponents(android.content.Context c, ImageFs f) {} }

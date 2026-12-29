@@ -1,0 +1,1 @@
+package com.winhub.hernandez.container; public class Container { public final int id; Container(int id) { this.id = id; } /* not "= 0": javac would write that number into our code */ public java.io.File getRootDir() { return null; } public java.io.File getDesktopDir() { return null; } }

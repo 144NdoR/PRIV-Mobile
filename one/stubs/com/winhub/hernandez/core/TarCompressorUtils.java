@@ -1,0 +1,1 @@
+package com.winhub.hernandez.core; public abstract class TarCompressorUtils { public enum Type { XZ, ZSTD } public static boolean extract(Type t, android.content.Context c, String a, java.io.File d) { return false; } }

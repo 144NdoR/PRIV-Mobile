@@ -1,0 +1,11 @@
+# secrets and personal data: never in the public repo
+discord-webhook.txt
+*.keystore
+gateway.json
+*.sqlite3
+*.log
+keystore-pass.txt
+/work/
+/jjkpp/
+/one/out/
+__pycache__/

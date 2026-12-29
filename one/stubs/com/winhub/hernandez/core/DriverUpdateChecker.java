@@ -1,0 +1,1 @@
+package com.winhub.hernandez.core; public final class DriverUpdateChecker { public static final DriverUpdateChecker INSTANCE = null; public final String firstRunUrl(android.content.Context c) { return null; } }

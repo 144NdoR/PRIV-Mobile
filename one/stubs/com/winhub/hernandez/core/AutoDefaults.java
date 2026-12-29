@@ -1,0 +1,1 @@
+package com.winhub.hernandez.core; public final class AutoDefaults { public static final AutoDefaults INSTANCE = null; public final String wine(android.content.Context c, java.util.List<String> l) { return null; } }

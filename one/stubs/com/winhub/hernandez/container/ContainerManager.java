@@ -1,0 +1,1 @@
+package com.winhub.hernandez.container; public class ContainerManager { public ContainerManager(android.content.Context c) {} public java.util.ArrayList<Container> getContainers() { return null; } public void createContainerAsync(org.json.JSONObject d, com.winhub.hernandez.contents.ContentsManager m, com.winhub.hernandez.core.Callback<Container> c) {} }
